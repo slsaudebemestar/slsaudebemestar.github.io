@@ -898,6 +898,7 @@ function toggleDark(){
           <div style="font-size:2rem;margin-bottom:0.5rem">✅</div>
           <p style="font-family:var(--serif);font-size:18px;color:var(--green-dark);margin-bottom:0.3rem">Agendamento confirmado!</p>
           <p style="font-size:13px;color:var(--text-muted)">Você receberá a confirmação pelo WhatsApp em breve.</p>
+          <a id="wa-fallback" href="#" target="_blank" rel="noopener" class="wa-btn" style="display:none;margin-top:1rem">💬 Enviar confirmação no WhatsApp</a>
         </div>
 
         <div id="form-error" style="display:none;background:var(--rose-light);border-radius:12px;padding:1rem;margin-bottom:1rem">
@@ -939,14 +940,15 @@ function toggleDark(){
           <div class="form-row">
             <div class="form-group">
               <label>Data preferida *</label>
-              <input type="date" id="ag-data" required>
+              <input type="date" id="ag-data" required onchange="verificarDisponibilidade()">
             </div>
             <div class="form-group">
               <label>Horário preferido *</label>
-              <input type="time" id="ag-horario" required min="08:00" max="18:00">
+              <input type="time" id="ag-horario" required min="08:00" max="18:00" onchange="verificarDisponibilidade()">
             </div>
           </div>
 
+          <div id="ag-disp" style="display:none;border-radius:10px;padding:0.8rem 1rem;margin-bottom:1.1rem;font-size:14px;line-height:1.6"></div>
           <div class="form-group">
             <label>Observações</label>
             <textarea id="ag-obs" placeholder="Alguma informação importante para a Shirlley saber..."></textarea>
@@ -1112,30 +1114,113 @@ const SUPA_URL = 'https://gcurojrfdqbktokyfgfl.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdjdXJvanJmZHFia3Rva3lmZ2ZsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQzOTIxMjksImV4cCI6MjA4OTk2ODEyOX0.OmIveUq7rQvi0nmTK17lVe6Fc2Aavc4i0uZIpV-fG_Q';
 const WA_NUM   = '5591982079121';
 
+var AVAIL_URL = 'https://gcurojrfdqbktokyfgfl.supabase.co/functions/v1/public-availability';
+var diaFechado = false;
+var horariosOcupados = [];
+
+function toMin(t){ var p = t.split(':'); return parseInt(p[0],10)*60 + parseInt(p[1],10); }
+function conflita(inicio){
+  var s = toMin(inicio), e = s + 60;
+  return horariosOcupados.some(function(b){ return s < toMin(b.fim) && e > toMin(b.inicio); });
+}
+
+async function verificarDisponibilidade(){
+  var data = document.getElementById('ag-data') ? document.getElementById('ag-data').value : '';
+  var horario = document.getElementById('ag-horario') ? document.getElementById('ag-horario').value : '';
+  var box = document.getElementById('ag-disp');
+  if(!data || !box) return;
+  try{
+    var r = await fetch(AVAIL_URL, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json','Authorization':'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdjdXJvanJmZHFia3Rva3lmZ2ZsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQzOTIxMjksImV4cCI6MjA4OTk2ODEyOX0.OmIveUq7rQvi0nmTK17lVe6Fc2Aavc4i0uZIpV-fG_Q'},
+      body: JSON.stringify({data: data})
+    });
+    var j = await r.json();
+    if(!r.ok || !j.success) throw new Error('indisponivel');
+    diaFechado = !!j.closed;
+    horariosOcupados = j.busy || [];
+  }catch(e){
+    diaFechado = false; horariosOcupados = [];
+    box.style.display = 'none';
+    return;
+  }
+  var msg = '', ok = false;
+  if(diaFechado){
+    msg = '🚫 Esta data não está disponível para agendamento.' + (j.reason ? ' ' + j.reason : '') + ' Escolha outro dia.';
+  } else if(horariosOcupados.length){
+    msg = '⏰ Horários já ocupados neste dia: ' + horariosOcupados.map(function(b){return b.inicio + '–' + b.fim;}).join(', ') + '.';
+    if(horario && conflita(horario)) msg += ' O horário escolhido está ocupado, por favor escolha outro.';
+  } else {
+    msg = '✅ Todos os horários estão livres neste dia.'; ok = true;
+  }
+  box.textContent = msg;
+  box.style.display = 'block';
+  box.style.background = (ok || (!diaFechado && !(horario && conflita(horario)))) ? 'var(--green-light)' : 'var(--rose-light)';
+  box.style.color = 'var(--text)';
+}
+
 async function enviarAgendamento(){
-  var nome    = document.getElementById('ag-nome')?.value?.trim();
-  var tel     = document.getElementById('ag-tel')?.value?.trim();
-  var email   = document.getElementById('ag-email')?.value?.trim();
-  var servico = document.getElementById('ag-servico')?.value;
-  var data    = document.getElementById('ag-data')?.value;
-  var horario = document.getElementById('ag-horario')?.value;
-  var obs     = document.getElementById('ag-obs')?.value?.trim();
+  var nome    = document.getElementById('ag-nome').value.trim();
+  var tel     = document.getElementById('ag-tel').value.trim();
+  var email   = document.getElementById('ag-email').value.trim();
+  var servico = document.getElementById('ag-servico').value;
+  var data    = document.getElementById('ag-data').value;
+  var horario = document.getElementById('ag-horario').value;
+  var obs     = document.getElementById('ag-obs').value.trim();
 
   if(!nome || !tel || !servico || !data || !horario){
     showFormError('Por favor preencha todos os campos obrigatórios (*).');
     return;
   }
 
+  // Abre a aba do WhatsApp já no clique (evita bloqueio de pop-up); o endereço é definido depois
+  var waWin = window.open('', '_blank');
+
   var btn = document.getElementById('btn-agendar');
-  btn.textContent = '⏳ Enviando...';
+  btn.textContent = '⏳ Verificando horário...';
   btn.disabled = true;
 
+  await verificarDisponibilidade();
+  if(diaFechado || (horario && conflita(horario))){
+    if(waWin) waWin.close();
+    showFormError(diaFechado ? 'Esta data não está disponível. Escolha outro dia.' : 'Este horário já está ocupado. Escolha outro horário.');
+    btn.textContent = '📅 Confirmar Agendamento';
+    btn.disabled = false;
+    return;
+  }
+
+  btn.textContent = '⏳ Enviando...';
   var dataFmt = new Date(data + 'T00:00:00').toLocaleDateString('pt-BR');
   var horarioFim = calcFimHorario(horario);
 
-  // ── Abre WhatsApp AGORA (dentro do evento de clique, antes do async) ──
-  // Isso evita o bloqueio de pop-up do navegador
-  var waMsgBase = '📅 *NOVO AGENDAMENTO* — SL Saúde & Bem-Estar'
+  var payload = {
+    nome: nome, email: email || '', telefone: tel, servico: servico,
+    data: data, horario_inicio: horario, horario_fim: horarioFim,
+    observacoes: obs || '', status: 'Agendado'
+  };
+
+  var bookingOk = false, conflito = false, errorMsg = '';
+  try{
+    var resp = await fetch('https://gcurojrfdqbktokyfgfl.supabase.co/functions/v1/public-booking', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json','Authorization':'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdjdXJvanJmZHFia3Rva3lmZ2ZsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQzOTIxMjksImV4cCI6MjA4OTk2ODEyOX0.OmIveUq7rQvi0nmTK17lVe6Fc2Aavc4i0uZIpV-fG_Q'},
+      body: JSON.stringify(payload)
+    });
+    var body = await resp.json();
+    if(resp.ok && body.success){ bookingOk = true; }
+    else { conflito = (resp.status === 409); errorMsg = body.error || 'Erro desconhecido'; }
+  }catch(e){ errorMsg = e.message; }
+
+  if(conflito){
+    if(waWin) waWin.close();
+    showFormError(errorMsg + ' Escolha outro horário.');
+    btn.textContent = '📅 Confirmar Agendamento';
+    btn.disabled = false;
+    verificarDisponibilidade();
+    return;
+  }
+
+  var texto = '📅 *NOVO AGENDAMENTO* — SL Saúde & Bem-Estar'
     + '\n\n👤 *Cliente:* ' + nome
     + '\n📱 *Telefone:* ' + tel
     + (email ? '\n📧 *E-mail:* ' + email : '')
@@ -1143,55 +1228,19 @@ async function enviarAgendamento(){
     + '\n📆 *Data:* ' + dataFmt
     + '\n🕐 *Horário:* ' + horario + ' — ' + horarioFim
     + (obs ? '\n📝 *Obs:* ' + obs : '')
-    + '\n\n⏳ Registrando no sistema...';
+    + '\n\n' + (bookingOk ? '✅ Registrado automaticamente no sistema.' : '⚠️ Registrar manualmente no sistema.');
+  var waUrl = 'https://wa.me/5591982079121?text=' + encodeURIComponent(texto);
 
-  var waUrl = 'https://wa.me/5591982079121?text=' + encodeURIComponent(waMsgBase);
-  
-  // Cria link invisível e clica — funciona sem bloqueio pois está no evento de clique
-  var waLink = document.createElement('a');
-  waLink.href = waUrl;
-  waLink.target = '_blank';
-  waLink.rel = 'noopener';
-  document.body.appendChild(waLink);
-  waLink.click();
-  document.body.removeChild(waLink);
+  var abriu = false;
+  if(waWin && !waWin.closed){ waWin.location.href = waUrl; abriu = true; }
 
-  // ── Envia para o sistema em paralelo ──────────────────────────────
-  var payload = {
-    nome: nome,
-    email: email || '',
-    telefone: tel,
-    servico: servico,
-    data: data,
-    horario_inicio: horario,
-    horario_fim: horarioFim,
-    observacoes: obs || '',
-    status: 'Agendado'
-  };
-
-  var bookingOk = false;
-  try {
-    var resp = await fetch('https://gcurojrfdqbktokyfgfl.supabase.co/functions/v1/public-booking', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdjdXJvanJmZHFia3Rva3lmZ2ZsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQzOTIxMjksImV4cCI6MjA4OTk2ODEyOX0.OmIveUq7rQvi0nmTK17lVe6Fc2Aavc4i0uZIpV-fG_Q'
-      },
-      body: JSON.stringify(payload)
-    });
-    var respBody = await resp.json();
-    bookingOk = resp.ok && respBody.success;
-    if(!bookingOk) console.error('Booking error:', respBody.error);
-  } catch(e) {
-    console.error('Fetch error:', e);
-  }
-
-  // ── Mostra resultado para o cliente ──────────────────────────────
   if(bookingOk){
     document.getElementById('form-fields').style.display = 'none';
     document.getElementById('form-success').style.display = 'block';
+    var fb = document.getElementById('wa-fallback');
+    if(fb && !abriu){ fb.href = waUrl; fb.style.display = 'inline-flex'; }
   } else {
-    showFormError('Agendamento enviado pelo WhatsApp! Caso não receba confirmação em breve, entre em contato.');
+    showFormError('Não foi possível registrar no sistema agora, mas seu pedido foi enviado pelo WhatsApp. Entraremos em contato!');
     btn.textContent = '📅 Confirmar Agendamento';
     btn.disabled = false;
   }
@@ -1245,7 +1294,7 @@ function navTo(id){
   if(b){b.classList.remove('open');}
   document.body.style.overflow='';
 }
-function showPage(id){
+function showPage(id){ if(id==='contato'){setTimeout(function(){if(typeof verificarDisponibilidade==='function')verificarDisponibilidade()},100);}
   document.querySelectorAll('.page').forEach(function(p){p.classList.remove('active')});
   document.getElementById('page-'+id).classList.add('active');
   window.scrollTo({top:0,behavior:'smooth'});
